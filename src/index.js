@@ -220,6 +220,13 @@ export function buildPublishPayload({
   const processedChangelog = extractVersion
     ? extractChangelogSection(changelog, cleanVersion)
     : normalizeChangelogText(changelog);
+  const safeDownloadUrl = assertSafeDownloadUrl(downloadUrl);
+  const hasArtifact = Boolean(fileUrl || fileName || safeDownloadUrl);
+  if (!hasArtifact && processedChangelog.trim().length < 5) {
+    throw new Error(
+      'Refusing to publish an empty release. Provide at least --file, --download-url, or release notes (--changelog / --changelog-file).'
+    );
+  }
 
   return {
     version: cleanVersion,
@@ -229,7 +236,7 @@ export function buildPublishPayload({
     file_name: fileName,
     file_size: Number(fileSize) || 0,
     sha256: String(sha256 || ''),
-    external_download_url: assertSafeDownloadUrl(downloadUrl),
+    external_download_url: safeDownloadUrl,
     make_latest: Boolean(makeLatest),
   };
 }

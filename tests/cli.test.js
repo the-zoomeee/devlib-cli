@@ -278,6 +278,17 @@ describe('devlib-cli security guards', () => {
       /https:\/\/ or http:\/\//i
     );
 
+    await assert.rejects(
+      () =>
+        publishRelease({
+          url: 'https://devlib.example',
+          slug: 'ok-slug',
+          version: '1.0.0',
+          dryRun: true,
+        }),
+      /empty release/i
+    );
+
     const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'devlib-cli-sec-'));
     try {
       const emptyFile = path.join(tmpDir, 'empty.zip');
@@ -324,6 +335,8 @@ describe('devlib-cli binary execution', () => {
       'whyrepo',
       '--version',
       '1.0.6',
+      '--changelog',
+      'Initial CLI release notes',
       '--dry-run',
       '--json',
     ]);
