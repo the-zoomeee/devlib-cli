@@ -4,6 +4,34 @@ import path from 'node:path';
 
 export const DEFAULT_DEVLIB_URL = 'https://devlib.onrender.com';
 
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/**
+ * Validate a DevLib API base URL. Blocks embedded credentials, non-HTTP(S) schemes,
+ * and plain HTTP when communicating with non-localhost hosts.
+ */
+export function assertSafeApiUrl(rawUrl) {
+  const input = String(rawUrl || DEFAULT_DEVLIB_URL).trim();
+  let parsed;
+  try {
+    parsed = new URL(input);
+  } catch {
+    throw new Error(`Invalid DevLib URL: ${input}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('DevLib URL must not contain embedded username or password credentials.');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`Unsupported URL scheme "${parsed.protocol}". Use https://.`);
+  }
+  if (parsed.protocol === 'http:' && !LOCAL_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error(
+      `Refusing to send requests over insecure http:// to remote host "${parsed.hostname}". Use https:// instead.`
+    );
+  }
+  return input.replace(/\/+$/, '');
+}
+
 export function getCredentialsPath(homeDir = os.homedir()) {
   return path.join(homeDir, '.devlibrc');
 }

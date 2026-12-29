@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
+  assertSafeApiUrl,
   clearCredentials,
   computeFileSha256,
   detectProjectConfig,
@@ -237,6 +238,68 @@ describe('devlib-cli API operations', () => {
           ),
         /SHA-256 mismatch/
       );
+    } finally {
+      await fs.promises.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('devlib-cli security guards', () => {
+  it('blocks insecure remote http, embedded credentials, javascript URLs, bad slugs, and unsafe config tokens', async () => {
+    assert.equal(assertSafeApiUrl('https://devlib.onrender.com/'), 'https://devlib.onrender.com');
+    assert.equal(assertSafeApiUrl('http://localhost:3001/'), 'http://localhost:3001');
+    assert.equal(assertSafeApiUrl('http://127.0.0.1:3001'), 'http://127.0.0.1:3001');
+    assert.throws(() => assertSafeApiUrl('http://devlib.example.com'), /insecure http/i);
+    assert.throws(() => assertSafeApiUrl('https://user:pass@devlib.example.com'), /credentials/i);
+    assert.throws(() => assertSafeApiUrl('ftp://devlib.example.com'), /Unsupported URL scheme/i);
+
+    assert.equal(parseArgs(['login', '--token-stdin']).flags['token-stdin'], true);
+
+    await assert.rejects(
+      () =>
+        publishRelease({
+          url: 'https://devlib.example',
+          slug: '../evil',
+          version: '1.0.0',
+          dryRun: true,
+        }),
+      /Invalid project slug/i
+    );
+
+    await assert.rejects(
+      () =>
+        publishRelease({
+          url: 'https://devlib.example',
+          slug: 'ok-slug',
+          version: '1.0.0',
+          downloadUrl: 'javascript:alert(1)',
+          dryRun: true,
+        }),
+      /https:\/\/ or http:\/\//i
+    );
+
+    const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'devlib-cli-sec-'));
+    try {
+      const emptyFile = path.join(tmpDir, 'empty.zip');
+      await fs.promises.writeFile(emptyFile, Buffer.alloc(0));
+      await assert.rejects(
+        () =>
+          publishRelease({
+            url: 'https://devlib.example',
+            slug: 'ok-slug',
+            version: '1.0.0',
+            file: emptyFile,
+            dryRun: true,
+          }),
+        /empty file/i
+      );
+
+      await fs.promises.writeFile(
+        path.join(tmpDir, 'devlib.config.json'),
+        JSON.stringify({ slug: 'ok-slug', token: 'dlb_should_never_be_here' })
+      );
+      const cfg = detectProjectConfig(tmpDir);
+      assert.equal(cfg.hasUnsafeTokenKey, true);
     } finally {
       await fs.promises.rm(tmpDir, { recursive: true, force: true });
     }

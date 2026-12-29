@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { extractChangelogSection, normalizeChangelogText } from './changelog.js';
 import {
+  assertSafeApiUrl,
   clearCredentials,
   DEFAULT_DEVLIB_URL,
   getCredentialsPath,
@@ -12,6 +13,7 @@ import {
 } from './credentials.js';
 
 export {
+  assertSafeApiUrl,
   clearCredentials,
   DEFAULT_DEVLIB_URL,
   extractChangelogSection,
@@ -21,6 +23,10 @@ export {
   resolveAuth,
   saveCredentials,
 };
+
+export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+const API_TIMEOUT_MS = 15_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
 
 const FLAG_VALUE_KEYS = new Set([
   'slug',
@@ -53,7 +59,7 @@ export function parseArgs(argv = []) {
       flags['cli-version'] = true;
       continue;
     }
-    if (['--dry-run', '--no-latest', '--json', '--extract-version'].includes(token)) {
+    if (['--dry-run', '--no-latest', '--json', '--extract-version', '--token-stdin'].includes(token)) {
       flags[token.slice(2)] = true;
       continue;
     }
@@ -150,6 +156,12 @@ export function detectProjectConfig(cwd = process.cwd(), explicitConfigPath = ''
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
+  const hasUnsafeTokenKey = Boolean(
+    fileCfg &&
+      typeof fileCfg === 'object' &&
+      ('token' in fileCfg || 'apiToken' in fileCfg || 'secret' in fileCfg || 'webhookSecret' in fileCfg)
+  );
+
   return {
     url: fileCfg.url || DEFAULT_DEVLIB_URL,
     slug: fileCfg.slug || pkgBaseSlug || '',
@@ -159,8 +171,24 @@ export function detectProjectConfig(cwd = process.cwd(), explicitConfigPath = ''
     file: fileCfg.file || '',
     changelogFile: fileCfg.changelogFile || '',
     hasConfigFile: fs.existsSync(configPath),
+    hasUnsafeTokenKey,
     configPath,
   };
+}
+
+function assertSafeDownloadUrl(raw) {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  let parsed;
+  try {
+    parsed = new URL(val);
+  } catch {
+    throw new Error(`Invalid --download-url: ${val}`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Only https:// or http:// URLs are allowed for --download-url.');
+  }
+  return parsed.toString();
 }
 
 /** Build the JSON payload accepted by `POST /api/projects/:slug/versions`. */
@@ -182,6 +210,12 @@ export function buildPublishPayload({
   if (!cleanVersion) {
     throw new Error('Version is required (pass --version or set version in package.json).');
   }
+  if (!/^[a-zA-Z0-9._+-]+$/.test(cleanVersion) || cleanVersion.length > 64) {
+    throw new Error('Version tag contains invalid characters or exceeds 64 characters.');
+  }
+  if (sha256 && !/^[a-f0-9]{64}$/i.test(String(sha256))) {
+    throw new Error('SHA-256 digest must be a 64-character hexadecimal string.');
+  }
 
   const processedChangelog = extractVersion
     ? extractChangelogSection(changelog, cleanVersion)
@@ -195,13 +229,14 @@ export function buildPublishPayload({
     file_name: fileName,
     file_size: Number(fileSize) || 0,
     sha256: String(sha256 || ''),
-    external_download_url: downloadUrl,
+    external_download_url: assertSafeDownloadUrl(downloadUrl),
     make_latest: Boolean(makeLatest),
   };
 }
 
-async function apiJson(url, options = {}, fetchImpl = fetch) {
-  const res = await fetchImpl(url, options);
+async function apiJson(url, options = {}, fetchImpl = fetch, timeoutMs = API_TIMEOUT_MS) {
+  const signal = options.signal || AbortSignal.timeout(timeoutMs);
+  const res = await fetchImpl(url, { ...options, signal });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.error || `Request failed with HTTP ${res.status}`);
@@ -211,7 +246,7 @@ async function apiJson(url, options = {}, fetchImpl = fetch) {
 
 /** Verify a token via `GET /api/auth/me` and return the authenticated user. */
 export async function verifyToken({ url, token }, fetchImpl = fetch) {
-  const baseUrl = String(url || DEFAULT_DEVLIB_URL).replace(/\/+$/, '');
+  const baseUrl = assertSafeApiUrl(url);
   if (!token) throw new Error('API token is required (dlb_...).');
   const { data } = await apiJson(
     `${baseUrl}/api/auth/me`,
@@ -226,7 +261,7 @@ export async function verifyToken({ url, token }, fetchImpl = fetch) {
 
 /** List published versions for a DevLib project. */
 export async function listReleases({ url, slug, token = '', limit = 15 }, fetchImpl = fetch) {
-  const baseUrl = String(url || DEFAULT_DEVLIB_URL).replace(/\/+$/, '');
+  const baseUrl = assertSafeApiUrl(url);
   if (!slug) throw new Error('Project slug is required (pass --slug or set DEVLIB_SLUG).');
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const { data } = await apiJson(
@@ -247,7 +282,7 @@ export async function triggerSync(
   { url, slug, token, source = 'github', packageName = '' },
   fetchImpl = fetch
 ) {
-  const baseUrl = String(url || DEFAULT_DEVLIB_URL).replace(/\/+$/, '');
+  const baseUrl = assertSafeApiUrl(url);
   if (!slug) throw new Error('Project slug is required (pass --slug or set DEVLIB_SLUG).');
   if (!token) {
     throw new Error('Authentication required. Run "devlib-cli login" or set DEVLIB_TOKEN.');
@@ -286,13 +321,16 @@ export async function triggerSync(
  * Supports dependency injection of `fetchImpl` for automated testing.
  */
 export async function publishRelease(options, fetchImpl = fetch) {
-  const baseUrl = String(options.url || DEFAULT_DEVLIB_URL).replace(/\/+$/, '');
+  const baseUrl = assertSafeApiUrl(options.url);
   const slug = String(options.slug || '').trim();
   const token = String(options.token || '').trim();
   const dryRun = Boolean(options.dryRun);
 
   if (!slug) {
     throw new Error('Project slug is required (pass --slug, DEVLIB_SLUG, or devlib.config.json).');
+  }
+  if (!/^[a-z0-9-]+$/i.test(slug) || slug.length > 120) {
+    throw new Error('Invalid project slug (use letters, numbers, and hyphens only).');
   }
   if (!dryRun && !token) {
     throw new Error(
@@ -303,6 +341,14 @@ export async function publishRelease(options, fetchImpl = fetch) {
   let fileMeta = null;
   if (options.file) {
     fileMeta = await computeFileSha256(options.file);
+    if (fileMeta.size === 0) {
+      throw new Error(`Refusing to upload empty file: ${fileMeta.fileName}`);
+    }
+    if (fileMeta.size > MAX_UPLOAD_BYTES) {
+      throw new Error(
+        `File "${fileMeta.fileName}" is ${formatBytes(fileMeta.size)}, exceeding the 100 MB upload limit.`
+      );
+    }
   }
 
   const changelogRaw = options.changelog
@@ -344,7 +390,8 @@ export async function publishRelease(options, fetchImpl = fetch) {
         headers: { Authorization: `Bearer ${token}` },
         body: form,
       },
-      fetchImpl
+      fetchImpl,
+      UPLOAD_TIMEOUT_MS
     );
     if (data.sha256 && data.sha256 !== fileMeta.sha256) {
       throw new Error(

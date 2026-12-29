@@ -49,7 +49,7 @@ devlib-cli publish \
 
 | Command | Description |
 | --- | --- |
-| `devlib-cli login` | Verify and save your API token to `~/.devlibrc`. |
+| `devlib-cli login` | Verify and save your API token to `~/.devlibrc` (hidden prompt or `--token-stdin`). |
 | `devlib-cli logout` | Remove saved credentials from `~/.devlibrc`. |
 | `devlib-cli whoami` | Display the authenticated DevLib account and server URL. |
 | `devlib-cli init` | Create a starter `devlib.config.json` in the current directory. |

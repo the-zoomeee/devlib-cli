@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
-import readline from 'node:readline/promises';
 import {
   clearCredentials,
   computeFileSha256,
@@ -37,6 +36,7 @@ Common Options:
   --slug <slug>              Project slug (or DEVLIB_SLUG / devlib.config.json / package.json)
   --url <origin>             DevLib origin (default: https://devlib.onrender.com)
   --token <dlb_...>          API bearer token (or DEVLIB_TOKEN / ~/.devlibrc)
+  --token-stdin              Read API token from stdin (for login in scripts/CI)
   --json                     Output machine-readable JSON
 
 Publish Options:
@@ -59,17 +59,59 @@ function outputJson(data) {
   console.log(JSON.stringify(data, null, 2));
 }
 
-async function promptForToken() {
+async function readTokenFromStdin() {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8').trim();
+}
+
+async function promptForTokenMasked() {
   if (!process.stdin.isTTY) {
-    throw new Error('No TTY available. Pass --token dlb_... or set DEVLIB_TOKEN.');
+    throw new Error(
+      'No TTY available. Use --token-stdin, set DEVLIB_TOKEN, or pass --token dlb_...'
+    );
   }
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    const answer = await rl.question('Paste your DevLib API token (dlb_...): ');
-    return answer.trim();
-  } finally {
-    rl.close();
-  }
+  return new Promise((resolve, reject) => {
+    let value = '';
+    const stdin = process.stdin;
+    process.stdout.write('Paste your DevLib API token (input hidden): ');
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding('utf8');
+
+    const cleanup = () => {
+      stdin.setRawMode(false);
+      stdin.pause();
+      stdin.removeListener('data', onData);
+    };
+
+    const onData = (chunk) => {
+      const str = String(chunk);
+      for (const ch of str) {
+        if (ch === '\r' || ch === '\n') {
+          cleanup();
+          process.stdout.write('\n');
+          resolve(value.trim());
+          return;
+        }
+        if (ch === '\u0003') {
+          cleanup();
+          process.stdout.write('\n');
+          reject(new Error('Cancelled.'));
+          return;
+        }
+        if (ch === '\u007f' || ch === '\b') {
+          value = value.slice(0, -1);
+          continue;
+        }
+        value += ch;
+      }
+    };
+
+    stdin.on('data', onData);
+  });
 }
 
 async function main() {
@@ -79,6 +121,11 @@ async function main() {
     process.cwd(),
     typeof flags.config === 'string' ? flags.config : ''
   );
+  if (detected.hasUnsafeTokenKey) {
+    console.error(
+      `devlib-cli warning: Ignoring token/secret field found in ${detected.configPath}. Never commit tokens — use "devlib-cli login" or DEVLIB_TOKEN instead.`
+    );
+  }
   const auth = resolveAuth({
     flagToken: typeof flags.token === 'string' ? flags.token : '',
     flagUrl: typeof flags.url === 'string' ? flags.url : '',
@@ -100,10 +147,11 @@ async function main() {
   }
 
   if (command === 'login') {
-    const token =
-      (typeof flags.token === 'string' ? flags.token.trim() : '') ||
-      process.env.DEVLIB_TOKEN ||
-      (await promptForToken());
+    const token = flags['token-stdin']
+      ? await readTokenFromStdin()
+      : (typeof flags.token === 'string' ? flags.token.trim() : '') ||
+        process.env.DEVLIB_TOKEN ||
+        (await promptForTokenMasked());
     const user = await verifyToken({ url: auth.url, token });
     const credPath = await saveCredentials({ url: auth.url, token, username: user.username });
     if (jsonMode) {
