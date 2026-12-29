@@ -1,6 +1,6 @@
 {
   "name": "devlib-cli",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Zero-dependency CLI to publish releases, upload binaries with SHA-256 verification, sync GitHub/npm releases, and manage versions on DevLib.",
   "type": "module",
   "license": "MIT",
