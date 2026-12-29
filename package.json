@@ -1,0 +1,53 @@
+{
+  "name": "devlib-cli",
+  "version": "1.0.0",
+  "description": "Zero-dependency CLI to publish releases, upload binaries with SHA-256 verification, sync GitHub/npm releases, and manage versions on DevLib.",
+  "type": "module",
+  "license": "MIT",
+  "author": "the-zoomeee",
+  "homepage": "https://github.com/the-zoomeee/devlib-cli#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/the-zoomeee/devlib-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/the-zoomeee/devlib-cli/issues"
+  },
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "bin": {
+    "devlib-cli": "./bin/devlib-cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.js"
+    }
+  },
+  "types": "./types/index.d.ts",
+  "files": [
+    "bin",
+    "src",
+    "types",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "pack:check": "npm pack --dry-run",
+    "check": "npm test && npm run pack:check"
+  },
+  "keywords": [
+    "devlib",
+    "cli",
+    "release",
+    "publisher",
+    "sha256",
+    "changelog",
+    "github",
+    "npm",
+    "ci"
+  ]
+}
