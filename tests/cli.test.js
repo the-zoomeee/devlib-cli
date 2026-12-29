@@ -319,10 +319,10 @@ describe('devlib-cli security guards', () => {
 
 describe('devlib-cli binary execution', () => {
   it('runs --version, checksum --json, and publish --dry-run --json via node subprocess', async () => {
-    const ver = await execFileAsync(process.execPath, [BIN_PATH, '--cli-version']);
-    assert.equal(ver.stdout.trim(), '1.0.0');
-
     const pkgPath = path.resolve(import.meta.dirname, '../package.json');
+    const expectedVersion = JSON.parse(await fs.promises.readFile(pkgPath, 'utf8')).version;
+    const ver = await execFileAsync(process.execPath, [BIN_PATH, '--cli-version']);
+    assert.equal(ver.stdout.trim(), expectedVersion);
     const sum = await execFileAsync(process.execPath, [BIN_PATH, 'checksum', pkgPath, '--json']);
     const sumJson = JSON.parse(sum.stdout);
     assert.equal(sumJson.fileName, 'package.json');
