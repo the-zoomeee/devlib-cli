@@ -2,6 +2,11 @@
 
 All notable changes to `devlib-cli` will be documented in this file.
 
+## [1.0.1] - 2026-12-29
+
+### Fixed
+- Refuse to publish empty releases unless at least one of `--file`, `--download-url`, or release notes (`--changelog` / `--changelog-file` ≥ 5 chars) is provided.
+
 ## [1.0.0] - 2026-12-29
 
 ### Added
